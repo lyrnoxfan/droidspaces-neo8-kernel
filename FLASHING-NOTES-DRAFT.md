@@ -17,6 +17,22 @@
 （原厂代号未核实，猜一个代号更危险），所以“能刷进去”不等于
 “刷对了机型”。
 
+## 本包的构建事实（刷之前先知道）
+
+- 构建出的内核版本是 `6.12.96-android16-6-maybe-dirty-4k`，
+  不是原厂的 `6.12.69`。这是 `common-android16-6.12` 分支
+  当前顶端，不是猜错版本——GKI 分支构建本来就是跟分支走。
+  刷后内核字符串会变，这是预期的，不要当成刷错。
+- 除了 Droidspaces 的 6.12 kABI 补丁，本构建还多打了一个
+  上游同款小补丁：给 `init_ipc_ns` / `put_ipc_ns` 补两个
+  `EXPORT_SYMBOL_GPL`（Rust Binder 在 6.12 里是按模块编的，
+  缺这两个导出会链接失败；只加导出，不改已有符号，不绕 ABI 检查）。
+- 文档里“UFW 支持”那项 `CONFIG_NETFILTER_XT_TARGET_REJECT`
+  在 6.12 里不是真实存在的选项，构建会静默丢掉；本包开的是
+  真正起作用的 `CONFIG_IP_NF_TARGET_REJECT`（v4）与
+  `CONFIG_IP6_NF_TARGET_REJECT`（v6，原厂已开），UFW 的
+  REJECT 功能由这两个提供。
+
 ## 刷之前必须先做
 
 1. 备份原厂 boot.img，并确认备份文件能读出来、大小正常，
