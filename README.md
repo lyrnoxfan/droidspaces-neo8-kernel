@@ -20,11 +20,17 @@
    不打这个补丁就开 IPC 配置会 bootloop）
 3. 原地改 `common/arch/arm64/configs/gki_defconfig`
    （按 Droidspaces 文档直接改文件，不用 fragment），见 `scripts/edit_gki_defconfig.py`
-4. 用 `make ARCH=arm64 olddefconfig && make ARCH=arm64 savedefconfig`
-   把改过的文件规范化回 kconfig 的标准形式，再 `distclean` 清理。
+4. 用 kleaf 自己的 config 目标跑一遍，把它生成的标准形式
+   `defconfig` 拷回 `gki_defconfig`（两遍构建：第一遍故意让
+   savedefconfig 检查失败以拿到 kleaf 生成的文件，第二遍正式编译）。
    这一步必不可少：kleaf 要求 gki_defconfig 与 savedefconfig 的输出
    逐字节一致，手工在文件末尾追加的选项会被重排、默认值选项会被
    丢弃，否则构建在配置阶段就报 `savedefconfig does not match`。
+   注意：不要用本机 `make olddefconfig/savedefconfig` 来规范化——
+   实测它会静默丢掉依赖工具链的原厂选项（`CONFIG_RUST`、
+   `CONFIG_KVM`、`CONFIG_SHADOW_CALL_STACK`、`CONFIG_CFI_CLANG` 等），
+   结果就是 `rust_binder.ko` 没被编译、dist 打包失败。必须用 kleaf
+   自己的环境生成。
 5. Bazel 编译（`--lto=none`，见下），产物上传为 Actions artifact
 
 ## 为什么不用 ThinLTO
