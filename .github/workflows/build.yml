@@ -27,11 +27,19 @@ jobs:
       - name: Free disk space
         # First run died mid-sync with no step completion and no logs, which
         # is consistent with the runner running out of disk during the large
-        # kernel sync. Free aggressively (but keep the JDKs in hostedtoolcache
-        # that Bazel may need) and record disk state for diagnosis.
+        # kernel sync (run 2: 72G disk, only 3.5G free after a 28G sync).
+        # Free aggressively but keep the JDKs in hostedtoolcache that Bazel
+        # may need, and record disk state for diagnosis.
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
             /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          for d in /opt/hostedtoolcache/*/; do
+            case "$(basename "$d")" in
+              Java*|*Java*|jdk*) ;;
+              *) sudo rm -rf "$d" || true ;;
+            esac
+          done
+          sudo rm -rf /root/.cargo /root/.rustup /usr/local/go || true
           sudo apt-get clean || true
           df -h
 
@@ -67,12 +75,14 @@ jobs:
         run: |
           df -h
           du -sh kernel 2>/dev/null || true
+          du -sh kernel/* 2>/dev/null | sort -h | tail -15 || true
 
       - name: Apply Droidspaces 6.12 kABI patch
         run: |
           cd kernel/common
           patch -p1 --dry-run < "$GITHUB_WORKSPACE/patches/001.GKI-6.12-or-above-fix_sysvipc_kabi.patch"
           patch -p1 < "$GITHUB_WORKSPACE/patches/001.GKI-6.12-or-above-fix_sysvipc_kabi.patch"
+          rm -f include/linux/sched.h.orig
           echo "--- patch marker must be present ---"
           grep -n "__kabi_ignored_0" include/linux/sched.h
 
@@ -80,6 +90,25 @@ jobs:
         run: |
           python3 "$GITHUB_WORKSPACE/scripts/edit_gki_defconfig.py" \
             kernel/common/arch/arm64/configs/gki_defconfig
+
+      - name: Canonicalize gki_defconfig (savedefconfig)
+        # Kleaf refuses to build unless gki_defconfig EXACTLY equals the
+        # output of `make savedefconfig`: options appended at the end of the
+        # file are reordered into canonical Kconfig positions, and options
+        # that are at their default value are dropped. Editing the file by
+        # hand alone therefore fails with "savedefconfig does not match".
+        # Let kconfig itself canonicalize the edited file, then clean the
+        # generated build artifacts out of the source tree.
+        run: |
+          cd kernel/common
+          cp arch/arm64/configs/gki_defconfig .config
+          make ARCH=arm64 olddefconfig
+          make ARCH=arm64 savedefconfig
+          cp defconfig arch/arm64/configs/gki_defconfig
+          make ARCH=arm64 distclean || true
+          ls -l arch/arm64/configs/gki_defconfig
+          echo "--- canonicalized defconfig vs stock (from git) ---"
+          git diff -- arch/arm64/configs/gki_defconfig | head -120
 
       - name: Commit tree changes (keep kleaf tree clean)
         run: |
