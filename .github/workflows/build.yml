@@ -91,24 +91,57 @@ jobs:
           python3 "$GITHUB_WORKSPACE/scripts/edit_gki_defconfig.py" \
             kernel/common/arch/arm64/configs/gki_defconfig
 
-      - name: Canonicalize gki_defconfig (savedefconfig)
+      - name: Canonicalize gki_defconfig via kleaf
         # Kleaf refuses to build unless gki_defconfig EXACTLY equals the
-        # output of `make savedefconfig`: options appended at the end of the
-        # file are reordered into canonical Kconfig positions, and options
-        # that are at their default value are dropped. Editing the file by
-        # hand alone therefore fails with "savedefconfig does not match".
-        # Let kconfig itself canonicalize the edited file, then clean the
-        # generated build artifacts out of the source tree.
+        # output of `make savedefconfig` in kleaf's own environment:
+        # options appended at the end of the file are reordered into
+        # canonical Kconfig positions, and options at their default value
+        # are dropped. Editing the file by hand alone therefore fails with
+        # "savedefconfig does not match".
+        # Do NOT canonicalize with host `make olddefconfig/savedefconfig`:
+        # that was tried and it silently strips toolchain-dependent stock
+        # options (CONFIG_RUST, CONFIG_KVM, CONFIG_SHADOW_CALL_STACK,
+        # CONFIG_CFI_CLANG, CONFIG_AUTOFDO_CLANG, ...), because the host
+        # lacks kleaf's clang/Rust toolchain. That is what broke run 4:
+        # with RUST off, rust_binder.ko was never built and the dist step
+        # failed looking for it.
+        # Instead, run kleaf's own config target once. It fails the
+        # savedefconfig check on the hand-edited file but writes kleaf's
+        # canonical defconfig to out/cache/.../common/defconfig; copy that
+        # back over gki_defconfig and the real build then passes the check.
         run: |
-          cd kernel/common
-          cp arch/arm64/configs/gki_defconfig .config
-          make ARCH=arm64 olddefconfig
-          make ARCH=arm64 savedefconfig
-          cp defconfig arch/arm64/configs/gki_defconfig
-          make ARCH=arm64 distclean || true
-          ls -l arch/arm64/configs/gki_defconfig
-          echo "--- canonicalized defconfig vs stock (from git) ---"
-          git diff -- arch/arm64/configs/gki_defconfig | head -120
+          cd kernel
+          set +e
+          tools/bazel build --disk_cache="$HOME/.cache/bazel" \
+            --config=fast --lto=none //common:kernel_aarch64_config
+          CONFIG_RC=$?
+          set -e
+          echo "config target exit code: $CONFIG_RC (nonzero is expected on first pass)"
+          if [ "$CONFIG_RC" -eq 0 ]; then
+            echo "defconfig was already canonical; keeping hand-edited file"
+          else
+            GEN="$(find out/cache -path '*common/defconfig' 2>/dev/null | head -n 1)"
+            if [ -z "$GEN" ] || [ ! -f "$GEN" ]; then
+              echo "kleaf-generated defconfig not found under out/cache:"
+              find out -name defconfig 2>/dev/null | head -20
+              exit 1
+            fi
+            echo "kleaf-generated defconfig: $GEN"
+            cp "$GEN" common/arch/arm64/configs/gki_defconfig
+          fi
+          echo "--- canonical gki_defconfig vs stock (from git) ---"
+          cd common
+          git diff -- arch/arm64/configs/gki_defconfig | head -160
+          echo "--- required options that must survive canonicalization ---"
+          for opt in SYSVIPC POSIX_MQUEUE IPC_NS DEVTMPFS NETFILTER_XT_MATCH_ADDRTYPE USER_NS IP6_NF_NAT IP6_NF_TARGET_MASQUERADE MACVLAN NETFILTER_XT_MATCH_RECENT IP_SET IP_SET_HASH_IP IP_SET_HASH_NET NETFILTER_XT_SET TMPFS_POSIX_ACL; do
+            grep -q "^CONFIG_${opt}=y$" arch/arm64/configs/gki_defconfig || {
+              echo "MISSING after canonicalization: CONFIG_${opt}=y"; exit 1; }
+          done
+          echo "--- forbidden options must not be =y ---"
+          if grep -Eq '^CONFIG_(CFS_BANDWIDTH|CGROUP_PIDS)=y$' arch/arm64/configs/gki_defconfig; then
+            echo "forbidden option enabled after canonicalization"; exit 1
+          fi
+          echo "canonical defconfig checks passed"
 
       - name: Commit tree changes (keep kleaf tree clean)
         run: |
