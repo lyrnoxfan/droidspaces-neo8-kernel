@@ -128,7 +128,14 @@ jobs:
         run: |
           cd kernel
           set +e
-          tools/bazel build --disk_cache="$HOME/.cache/bazel" \
+          # No --disk_cache: run 9 (attempts 1 and 2) both died in the
+          # build/dist phase with the step stuck in_progress and no
+          # logs at all (BlobNotFound) -- the runner-death signature of
+          # disk exhaustion, not a clean Bazel failure. After sync only
+          # ~3.5-7.2G is free on these runners, and a disk cache keeps a
+          # second copy of gigabytes of action outputs. This is a
+          # one-shot CI build, so the cache buys almost nothing anyway.
+          tools/bazel build \
             --config=fast --lto=none //common:kernel_aarch64_config
           CONFIG_RC=$?
           set -e
@@ -186,7 +193,10 @@ jobs:
         # patch, or ABI check is bypassed by this change.
         run: |
           cd kernel
-          tools/bazel run --disk_cache="$HOME/.cache/bazel" \
+          df -h
+          # No --disk_cache here either (see the canonicalize step:
+          # run 9 died twice at this phase from disk exhaustion).
+          tools/bazel run \
             --config=fast --lto=none //common:kernel_aarch64_dist
 
       - name: Locate dist and verify build
