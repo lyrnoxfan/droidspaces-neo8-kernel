@@ -95,8 +95,12 @@ jobs:
         # init_ipc_ns and put_ipc_ns"). Additive exports only: existing
         # symbol CRCs are unchanged, no ABI check is bypassed.
         run: |
-          python3 "$GITHUB_WORKSPACE/scripts/add_ipc_ns_exports.py" kernel/common/ipc/namespace.c
-          grep -n "EXPORT_SYMBOL_GPL(init_ipc_ns)\|EXPORT_SYMBOL_GPL(put_ipc_ns)" kernel/common/ipc/namespace.c
+          # The script searches the tree for the defining files itself
+          # (runs 7-8: namespace.c does not even contain init_ipc_ns
+          # in this tree snapshot, so a hardcoded filename is wrong).
+          python3 "$GITHUB_WORKSPACE/scripts/add_ipc_ns_exports.py" kernel/common
+          grep -rn "EXPORT_SYMBOL_GPL(init_ipc_ns)" kernel/common --include="*.c"
+          grep -rn "EXPORT_SYMBOL_GPL(put_ipc_ns)" kernel/common --include="*.c"
 
       - name: Edit gki_defconfig in place
         run: |
