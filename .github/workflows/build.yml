@@ -25,8 +25,14 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Free disk space
+        # First run died mid-sync with no step completion and no logs, which
+        # is consistent with the runner running out of disk during the large
+        # kernel sync. Free aggressively (but keep the JDKs in hostedtoolcache
+        # that Bazel may need) and record disk state for diagnosis.
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost \
+            /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          sudo apt-get clean || true
           df -h
 
       - name: Install host dependencies
@@ -44,6 +50,7 @@ jobs:
 
       - name: Sync AOSP kernel source (common-android16-6.12)
         run: |
+          df -h
           mkdir -p kernel
           cd kernel
           repo init -u https://android.googlesource.com/kernel/manifest \
@@ -55,6 +62,11 @@ jobs:
           ls
           echo "--- kernel Makefile version ---"
           grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL) =' common/Makefile | head -5
+
+      - name: Report disk usage after sync
+        run: |
+          df -h
+          du -sh kernel 2>/dev/null || true
 
       - name: Apply Droidspaces 6.12 kABI patch
         run: |
