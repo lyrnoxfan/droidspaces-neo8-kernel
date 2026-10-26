@@ -25,7 +25,18 @@
    这一步必不可少：kleaf 要求 gki_defconfig 与 savedefconfig 的输出
    逐字节一致，手工在文件末尾追加的选项会被重排、默认值选项会被
    丢弃，否则构建在配置阶段就报 `savedefconfig does not match`。
-5. Bazel 编译，产物上传为 Actions artifact
+5. Bazel 编译（`--lto=none`，见下），产物上传为 Actions artifact
+
+## 为什么不用 ThinLTO
+
+先试的 `--lto=thin` 在这个 clang/源码快照上会在最后链接
+`vmlinux.o` 时被 LLD 毙掉：`LLVM ERROR: Broken module found`，
+原因是某个 `__asan_handle_no_return()` 调用在带 debug info 的函数里
+没有 `!dbg` 位置，ThinLTO 链接时的模块校验不通过。编译本身跑了
+约 44 分钟、只死在 LTO 链接这一步，不是配置或补丁的错。
+LTO 只是优化，不是 Droidspaces 需要的功能，改用 `--lto=none`
+（GKI 开发构建也用这个设置）可以绕过这一步，且不改配置、
+不改补丁、不绕过任何 ABI 检查。
 
 ## 开关清单
 
