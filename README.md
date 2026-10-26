@@ -33,6 +33,29 @@
    自己的环境生成。
 5. Bazel 编译（`--lto=none`，见下），产物上传为 Actions artifact
 
+## 为什么要补两个 ipc 导出符号
+
+第六轮构建（2026-10-26）编译全程跑完、只死在最后的 modpost：
+
+    modpost: "put_ipc_ns" [drivers/android/binder/rust_binder.ko] undefined!
+    modpost: "init_ipc_ns" [drivers/android/binder/rust_binder.ko] undefined!
+
+原因：上游里 `ANDROID_BINDER_IPC_RUST` 是 bool（只能编进内核），
+`init_ipc_ns` / `put_ipc_ns` 从不需要导出；下游 Android 分支把
+Rust Binder 改成模块（`rust_binder.ko`），模块链接就需要这两个
+符号，上游在 Alice Ryhl 2026-02 的 “Make Rust Binder build as a
+module” 系列里补的正是这两个导出（`ipc: export init_ipc_ns and
+put_ipc_ns`）。本构建用 `scripts/add_ipc_ns_exports.py` 在 CI 里
+给 `common/ipc/namespace.c` 末尾补上这两行
+`EXPORT_SYMBOL_GPL(...)`（已导出就跳过，幂等；定义找不到就直接
+报错，不瞎补）。
+
+这不是绕 ABI 检查：只**增加**两个导出，不改任何已有符号的原型，
+已有符号的 CRC（vendor 模块加载时核对的东西）不受影响；也不动
+`CONFIG_MODVERSIONS`、不改 Droidspaces 补丁、不改配置。
+这一步和 Droidspaces 的开关无关——原厂配置编这个 dist 目标同样
+会撞上它（开关清单里没有任何一项碰 binder/ipc 导出）。
+
 ## 为什么不用 ThinLTO
 
 先试的 `--lto=thin` 在这个 clang/源码快照上会在最后链接
