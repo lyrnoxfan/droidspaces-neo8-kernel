@@ -42,15 +42,30 @@ def main() -> int:
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
 
-    # Definitions must exist: init_ipc_ns is a struct variable,
-    # put_ipc_ns is a function. Match the definition lines loosely so
-    # minor formatting drift does not break this, but require them.
-    if not re.search(r"^struct\s+ipc_namespace\s+init_ipc_ns\s*=", text, re.M):
-        print(f"ERROR: init_ipc_ns definition not found in {path}", file=sys.stderr)
-        return 1
-    if not re.search(r"^void\s+put_ipc_ns\s*\(", text, re.M):
-        print(f"ERROR: put_ipc_ns definition not found in {path}", file=sys.stderr)
-        return 1
+    # Definitions must exist in this file (otherwise the appended
+    # EXPORT lines would not resolve). Match loosely: attributes may
+    # sit between the name and '=' (e.g. __ro_after_init), and the
+    # signature may wrap lines, so do NOT anchor on '=' or line start.
+    # run 7 lesson: the strict '^struct ... init_ipc_ns *=' form did not
+    # match the real 6.12.96 namespace.c, failing the build early.
+    checks = (
+        ("init_ipc_ns", r"struct\s+ipc_namespace\s+init_ipc_ns\b"),
+        ("put_ipc_ns", r"put_ipc_ns\s*\(\s*struct\s+ipc_namespace\s*\*"),
+    )
+    for sym, pat in checks:
+        m = re.search(pat, text)
+        if not m:
+            print(f"ERROR: {sym} definition not found in {path}", file=sys.stderr)
+            print(f"lines mentioning {sym} (for diagnosis):", file=sys.stderr)
+            shown = 0
+            for line in text.splitlines():
+                if sym in line and shown < 5:
+                    print(f"  {line.strip()[:120]}", file=sys.stderr)
+                    shown += 1
+            if shown == 0:
+                print("  (none)", file=sys.stderr)
+            return 1
+        print(f"{sym}: definition found: ...{m.group(0)[:80]}...")
 
     missing = []
     for sym in EXPORTS:
