@@ -241,6 +241,11 @@ jobs:
           mkdir -p staging/raw
           cp "$DIST/Image" staging/raw/Image
           cp "$GITHUB_WORKSPACE/built.config" staging/raw/.config
+          # Also stage under a non-hidden name: actions/upload-artifact's
+          # glob skips dotfiles, so raw/.config alone never lands in the
+          # downloadable artifact (run 11 shipped without it). This copy
+          # is the same file and is what users actually download.
+          cp "$GITHUB_WORKSPACE/built.config" staging/raw/built.config
           cp "$DIST/System.map" staging/raw/System.map 2>/dev/null || true
           cp "$DIST/Image.gz" staging/raw/Image.gz 2>/dev/null || true
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3 ak3
