@@ -133,7 +133,12 @@ jobs:
           cd common
           git diff -- arch/arm64/configs/gki_defconfig | head -160
           echo "--- required options that must survive canonicalization ---"
-          for opt in SYSVIPC POSIX_MQUEUE IPC_NS DEVTMPFS NETFILTER_XT_MATCH_ADDRTYPE USER_NS IP6_NF_NAT IP6_NF_TARGET_MASQUERADE MACVLAN NETFILTER_XT_MATCH_RECENT IP_SET IP_SET_HASH_IP IP_SET_HASH_NET NETFILTER_XT_SET TMPFS_POSIX_ACL; do
+          # NOTE: IPC_NS and PID_NS are deliberately NOT in this list: they
+          # default to y when NAMESPACES=y, so kleaf's canonical defconfig
+          # correctly omits them (stock even had PID_NS explicitly off).
+          # They are still required in the *built* .config, which the
+          # verify step checks after the full build.
+          for opt in SYSVIPC POSIX_MQUEUE DEVTMPFS NETFILTER_XT_MATCH_ADDRTYPE USER_NS IP6_NF_NAT IP6_NF_TARGET_MASQUERADE MACVLAN NETFILTER_XT_MATCH_RECENT IP_SET IP_SET_HASH_IP IP_SET_HASH_NET NETFILTER_XT_SET TMPFS_POSIX_ACL; do
             grep -q "^CONFIG_${opt}=y$" arch/arm64/configs/gki_defconfig || {
               echo "MISSING after canonicalization: CONFIG_${opt}=y"; exit 1; }
           done
