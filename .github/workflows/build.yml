@@ -119,10 +119,21 @@ jobs:
           git commit -m "Droidspaces: 6.12 kABI patch + gki_defconfig" || echo "nothing to commit"
 
       - name: Build GKI kernel (Bazel, aarch64, 4K)
+        # NOTE: --lto=thin was tried first and fails at the final vmlinux.o
+        # link in this clang/tree snapshot: LLD aborts with
+        # "LLVM ERROR: Broken module found" /
+        # "inlinable function call in a function with debug info must have
+        # a !dbg location" for a call to __asan_handle_no_return().
+        # That is a ThinLTO link-time verifier interaction (sanitizer
+        # runtime call + debug info), not a config or patch error: the
+        # build compiles for ~44 minutes and only dies at the LTO link.
+        # LTO is an optimization, not a Droidspaces feature, so build with
+        # --lto=none (the same setting GKI dev builds use). No config,
+        # patch, or ABI check is bypassed by this change.
         run: |
           cd kernel
           tools/bazel run --disk_cache="$HOME/.cache/bazel" \
-            --config=fast --lto=thin //common:kernel_aarch64_dist
+            --config=fast --lto=none //common:kernel_aarch64_dist
 
       - name: Locate dist and verify build
         run: |
