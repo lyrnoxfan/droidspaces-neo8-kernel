@@ -1,0 +1,148 @@
+name: Build Droidspaces kernel for Neo 8 (RMX8899)
+
+# GKI 6.12 kernel for Realme Neo 8, Droidspaces config.
+# Target: //common:kernel_aarch64_dist (4K pages, matching stock '-4k').
+# NEVER enable CONFIG_CFS_BANDWIDTH / CONFIG_CGROUP_PIDS (breaks GKI kABI).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build.yml"
+      - "patches/**"
+      - "scripts/**"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost || true
+          df -h
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git curl python3 rsync bc bison flex \
+            libssl-dev libelf-dev unzip zip
+
+      - name: Install repo tool
+        run: |
+          mkdir -p "$HOME/bin"
+          curl https://storage.googleapis.com/git-repo-downloads/repo > "$HOME/bin/repo"
+          chmod a+x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Sync AOSP kernel source (common-android16-6.12)
+        run: |
+          mkdir -p kernel
+          cd kernel
+          repo init -u https://android.googlesource.com/kernel/manifest \
+            -b common-android16-6.12 --depth=1
+          repo sync -c --no-tags -j"$(nproc)" --no-clone-bundle \
+            --optimized-fetch --prune || \
+          repo sync -c --no-tags -j"$(nproc)" --no-clone-bundle \
+            --optimized-fetch --prune
+          ls
+          echo "--- kernel Makefile version ---"
+          grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL) =' common/Makefile | head -5
+
+      - name: Apply Droidspaces 6.12 kABI patch
+        run: |
+          cd kernel/common
+          patch -p1 --dry-run < "$GITHUB_WORKSPACE/patches/001.GKI-6.12-or-above-fix_sysvipc_kabi.patch"
+          patch -p1 < "$GITHUB_WORKSPACE/patches/001.GKI-6.12-or-above-fix_sysvipc_kabi.patch"
+          echo "--- patch marker must be present ---"
+          grep -n "__kabi_ignored_0" include/linux/sched.h
+
+      - name: Edit gki_defconfig in place
+        run: |
+          python3 "$GITHUB_WORKSPACE/scripts/edit_gki_defconfig.py" \
+            kernel/common/arch/arm64/configs/gki_defconfig
+
+      - name: Commit tree changes (keep kleaf tree clean)
+        run: |
+          cd kernel/common
+          git config user.email "droidspaces-neo8-kernel@localhost"
+          git config user.name "droidspaces-neo8-kernel"
+          git add -A
+          git commit -m "Droidspaces: 6.12 kABI patch + gki_defconfig" || echo "nothing to commit"
+
+      - name: Build GKI kernel (Bazel, aarch64, 4K)
+        run: |
+          cd kernel
+          tools/bazel run --disk_cache="$HOME/.cache/bazel" \
+            --config=fast --lto=thin //common:kernel_aarch64_dist
+
+      - name: Locate dist and verify build
+        run: |
+          DIST=""
+          for d in kernel/out/kernel_aarch64/dist kernel/dist; do
+            if [ -f "$d/Image" ]; then DIST="$d"; break; fi
+          done
+          if [ -z "$DIST" ]; then
+            echo "Image not found in expected dist dirs; searching:"
+            find kernel/out -maxdepth 5 -name Image -type f | head -20
+            exit 1
+          fi
+          echo "DIST=$DIST" >> "$GITHUB_ENV"
+          ls -lh "$DIST"
+          echo "--- kernel version string in Image (must be 6.12) ---"
+          strings "$DIST/Image" | grep -m1 "Linux version 6\.12" || {
+            echo "Image does not report Linux version 6.12:"
+            strings "$DIST/Image" | grep -m1 "Linux version" || true
+            exit 1
+          }
+          CONFIG_FILE=""
+          if [ -f "$DIST/.config" ]; then
+            CONFIG_FILE="$DIST/.config"
+          else
+            CONFIG_FILE="$(find kernel/out -name .config -path '*kernel_aarch64*' | head -n 1)"
+          fi
+          if [ -z "$CONFIG_FILE" ] || [ ! -f "$CONFIG_FILE" ]; then
+            echo "built .config not found; cannot verify config checklist"
+            find kernel/out -maxdepth 6 -name .config | head -20
+            exit 1
+          fi
+          echo "CONFIG_FILE=$CONFIG_FILE" >> "$GITHUB_ENV"
+          cp "$CONFIG_FILE" "$GITHUB_WORKSPACE/built.config"
+          python3 "$GITHUB_WORKSPACE/scripts/verify_config.py" \
+            "$GITHUB_WORKSPACE/built.config" --require-arm64 \
+            --makefile kernel/common/Makefile
+
+      - name: Stage artifacts and build AnyKernel3 zip
+        run: |
+          set -e
+          mkdir -p staging/raw
+          cp "$DIST/Image" staging/raw/Image
+          cp "$GITHUB_WORKSPACE/built.config" staging/raw/.config
+          cp "$DIST/System.map" staging/raw/System.map 2>/dev/null || true
+          cp "$DIST/Image.gz" staging/raw/Image.gz 2>/dev/null || true
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3 ak3
+          cp "$DIST/Image" ak3/Image
+          # No dtb/dtbo is bundled on purpose: stock dtb and ramdisk stay.
+          rm -f ak3/dtb ak3/dtbo.img ak3/*.dtb 2>/dev/null || true
+          python3 "$GITHUB_WORKSPACE/scripts/make_ak3.py" ak3
+          cd ak3
+          zip -r9 "$GITHUB_WORKSPACE/staging/droidspaces-neo8-kernel-6.12-AK3.zip" . -x ".git/*"
+          cd "$GITHUB_WORKSPACE"
+          ls -lh staging/ staging/raw/
+          unzip -l staging/droidspaces-neo8-kernel-6.12-AK3.zip | head -50
+          test -s staging/raw/Image
+          test -s staging/droidspaces-neo8-kernel-6.12-AK3.zip
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: droidspaces-neo8-kernel-6.12-aarch64
+          path: staging
+          if-no-files-found: error
