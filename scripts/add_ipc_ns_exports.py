@@ -20,78 +20,119 @@ symbols keep their prototypes, so their CRCs (which vendor modules
 check) are unchanged. It does not touch MODVERSIONS, the Droidspaces
 kABI patch, or the defconfig.
 
+Where the symbols live (run 7/8 lessons): do NOT assume
+ipc/namespace.c. In the synced 6.12.96 tree that file does not even
+contain the string "init_ipc_ns". So this script SEARCHES the kernel
+tree for each symbol's definition and appends the EXPORT line to the
+defining file, instead of guessing a filename. Usage:
+
+    add_ipc_ns_exports.py <kernel/common dir>
+    add_ipc_ns_exports.py <path under kernel/common>  (dir is derived)
+
 Behaviour:
-  - Refuses to run if either symbol's definition is not found in the
-    file (so a tree change fails loudly instead of appending blindly).
-  - Skips a symbol that already has an EXPORT line (idempotent).
-  - Appends the missing EXPORT_SYMBOL_GPL lines at end of file, where
-    they are valid file-scope statements after the definitions.
+  - Finds the defining .c file for each symbol (definition heuristic
+    below); if exactly one file defines it and it lacks the EXPORT,
+    appends EXPORT_SYMBOL_GPL there. Already exported -> skip.
+  - If a symbol has zero or several candidate defining files, prints
+    all matches and exits non-zero instead of guessing.
+  - Idempotent: re-running is a no-op once both exports exist.
 """
 
+import os
 import re
 import sys
 
 EXPORTS = ("init_ipc_ns", "put_ipc_ns")
 
+# Definition heuristics. init_ipc_ns is a struct variable; put_ipc_ns
+# is a function taking struct ipc_namespace *. The patterns are kept
+# loose on purpose (attributes / line wraps broke stricter forms in
+# runs 7-8), but they still require a definition-like shape, not a
+# mere use such as "&init_ipc_ns" or "put_ipc_ns(ns)".
+DEF_PATTERNS = {
+    "init_ipc_ns": [
+        re.compile(r"struct\s+ipc_namespace\s+init_ipc_ns\b"),
+        # Initializer/assignment form, excluding == / != comparisons.
+        re.compile(r"init_ipc_ns\s*=(?!=)"),
+    ],
+    "put_ipc_ns": [
+        re.compile(r"put_ipc_ns\s*\(\s*struct\s+ipc_namespace\s*\*"),
+        re.compile(r"^\s*void\s+put_ipc_ns\b"),
+    ],
+}
+
+
+def find_definitions(common_dir):
+    """Return {symbol: set of defining .c files} plus all matches."""
+    definitions = {sym: set() for sym in EXPORTS}
+    matches = {sym: [] for sym in EXPORTS}
+    for root, dirs, files in os.walk(common_dir):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in files:
+            if not name.endswith(".c"):
+                continue
+            path = os.path.join(root, name)
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as f:
+                    lines = f.read().splitlines()
+            except OSError:
+                continue
+            for lineno, line in enumerate(lines, 1):
+                for sym in EXPORTS:
+                    if sym not in line:
+                        continue
+                    matches[sym].append((path, lineno, line.strip()[:120]))
+                    if any(p.search(line) for p in DEF_PATTERNS[sym]):
+                        definitions[sym].add(path)
+    return definitions, matches
+
 
 def main() -> int:
     if len(sys.argv) != 2:
-        print(f"usage: {sys.argv[0]} <path/to/ipc/namespace.c>", file=sys.stderr)
+        print(f"usage: {sys.argv[0]} <kernel/common dir or path under it>",
+              file=sys.stderr)
         return 2
-    path = sys.argv[1]
-    with open(path, "r", encoding="utf-8") as f:
-        text = f.read()
+    given = sys.argv[1]
+    if os.path.isdir(given):
+        common_dir = given
+    else:
+        # Derive common dir from a path like <common>/ipc/namespace.c.
+        common_dir = os.path.dirname(os.path.dirname(os.path.abspath(given)))
+    if not os.path.isdir(common_dir):
+        print(f"ERROR: not a directory: {common_dir}", file=sys.stderr)
+        return 2
 
-    # Definitions must exist in this file (otherwise the appended
-    # EXPORT lines would not resolve). Match loosely: attributes may
-    # sit between the name and '=' (e.g. __ro_after_init), and the
-    # signature may wrap lines, so do NOT anchor on '=' or line start.
-    # run 7 lesson: the strict '^struct ... init_ipc_ns *=' form did not
-    # match the real 6.12.96 namespace.c, failing the build early.
-    checks = (
-        ("init_ipc_ns", r"struct\s+ipc_namespace\s+init_ipc_ns\b"),
-        ("put_ipc_ns", r"put_ipc_ns\s*\(\s*struct\s+ipc_namespace\s*\*"),
-    )
-    for sym, pat in checks:
-        m = re.search(pat, text)
-        if not m:
-            print(f"ERROR: {sym} definition not found in {path}", file=sys.stderr)
-            print(f"lines mentioning {sym} (for diagnosis):", file=sys.stderr)
-            shown = 0
-            for line in text.splitlines():
-                if sym in line and shown < 5:
-                    print(f"  {line.strip()[:120]}", file=sys.stderr)
-                    shown += 1
-            if shown == 0:
-                print("  (none)", file=sys.stderr)
-            return 1
-        print(f"{sym}: definition found: ...{m.group(0)[:80]}...")
-
-    missing = []
+    definitions, matches = find_definitions(common_dir)
+    failed = False
     for sym in EXPORTS:
+        defs = sorted(definitions[sym])
+        print(f"--- {sym}: {len(matches[sym])} mention(s), "
+              f"{len(defs)} defining file(s) ---")
+        for path, lineno, line in matches[sym][:10]:
+            print(f"  {path}:{lineno}: {line}")
+        if len(defs) != 1:
+            print(f"ERROR: cannot pin down a single defining file for {sym} "
+                  f"(found {len(defs)}); refusing to guess", file=sys.stderr)
+            failed = True
+            continue
+        path = defs[0]
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
         if re.search(rf"EXPORT_SYMBOL.*\b{re.escape(sym)}\b", text):
-            print(f"{sym}: already exported, skipping")
-        else:
-            missing.append(sym)
-
-    if not missing:
-        print("all ipc_ns exports already present; nothing to do")
-        return 0
-
-    if not text.endswith("\n"):
-        text += "\n"
-    text += (
-        "\n/* Droidspaces-neo8: export init_ipc_ns / put_ipc_ns so the\n"
-        " * rust_binder module links (upstream Rust-Binder-as-module fix;\n"
-        " * additive exports only, existing symbol CRCs unchanged). */\n"
-    )
-    for sym in missing:
-        text += f"EXPORT_SYMBOL_GPL({sym});\n"
-        print(f"{sym}: appended EXPORT_SYMBOL_GPL")
-
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
-    return 0
+            print(f"{sym}: already exported in {path}, skipping")
+            continue
+        if not text.endswith("\n"):
+            text += "\n"
+        text += (
+            "\n/* Droidspaces-neo8: export for the rust_binder module\n"
+            " * (upstream Rust-Binder-as-module fix; additive exports\n"
+            " * only, existing symbol CRCs unchanged). */\n"
+            f"EXPORT_SYMBOL_GPL({sym});\n"
+        )
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(f"{sym}: appended EXPORT_SYMBOL_GPL to {path}")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

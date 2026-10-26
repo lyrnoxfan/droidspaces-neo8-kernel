@@ -46,9 +46,10 @@ Rust Binder 改成模块（`rust_binder.ko`），模块链接就需要这两个
 符号，上游在 Alice Ryhl 2026-02 的 “Make Rust Binder build as a
 module” 系列里补的正是这两个导出（`ipc: export init_ipc_ns and
 put_ipc_ns`）。本构建用 `scripts/add_ipc_ns_exports.py` 在 CI 里
-给 `common/ipc/namespace.c` 末尾补上这两行
-`EXPORT_SYMBOL_GPL(...)`（已导出就跳过，幂等；定义找不到就直接
-报错，不瞎补）。
+搜遍源码树、找到两个符号各自的定义文件，在文件末尾补上
+`EXPORT_SYMBOL_GPL(...)`（已导出就跳过，幂等；定义文件定不下来
+就直接报错，不瞎补——实测这个快照的 `common/ipc/namespace.c`
+里根本没有 `init_ipc_ns` 这个字符串，写死文件名是错的）。
 
 这不是绕 ABI 检查：只**增加**两个导出，不改任何已有符号的原型，
 已有符号的 CRC（vendor 模块加载时核对的东西）不受影响；也不动
