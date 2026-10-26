@@ -86,6 +86,18 @@ jobs:
           echo "--- patch marker must be present ---"
           grep -n "__kabi_ignored_0" include/linux/sched.h
 
+      - name: Export init_ipc_ns/put_ipc_ns for rust_binder module
+        # Run 6 (2026-10-26): the dist build compiles rust_binder as a
+        # module, but modpost fails because init_ipc_ns/put_ipc_ns are not
+        # exported in this tree (upstream Rust Binder is built-in only;
+        # downstream Android builds it as a module). This applies the same
+        # minimal upstream fix (Alice Ryhl, Feb 2026, "ipc: export
+        # init_ipc_ns and put_ipc_ns"). Additive exports only: existing
+        # symbol CRCs are unchanged, no ABI check is bypassed.
+        run: |
+          python3 "$GITHUB_WORKSPACE/scripts/add_ipc_ns_exports.py" kernel/common/ipc/namespace.c
+          grep -n "EXPORT_SYMBOL_GPL(init_ipc_ns)\|EXPORT_SYMBOL_GPL(put_ipc_ns)" kernel/common/ipc/namespace.c
+
       - name: Edit gki_defconfig in place
         run: |
           python3 "$GITHUB_WORKSPACE/scripts/edit_gki_defconfig.py" \
@@ -154,7 +166,7 @@ jobs:
           git config user.email "droidspaces-neo8-kernel@localhost"
           git config user.name "droidspaces-neo8-kernel"
           git add -A
-          git commit -m "Droidspaces: 6.12 kABI patch + gki_defconfig" || echo "nothing to commit"
+          git commit -m "Droidspaces: 6.12 kABI patch + gki_defconfig + ipc_ns exports" || echo "nothing to commit"
 
       - name: Build GKI kernel (Bazel, aarch64, 4K)
         # NOTE: --lto=thin was tried first and fails at the final vmlinux.o
