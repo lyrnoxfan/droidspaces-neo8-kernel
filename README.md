@@ -117,7 +117,9 @@ LTO 只是优化，不是 Droidspaces 需要的功能，改用 `--lto=none`
 每个成功构建的 Actions artifact（`droidspaces-neo8-kernel-6.12-aarch64`）包含：
 
 - `raw/Image`：编译出的内核镜像
-- `raw/.config`：编译实际生效的配置（核对用）
+- `raw/built.config`：编译实际生效的配置（核对用；构建时也存为
+  `raw/.config`，但 GitHub artifact 上传会跳过点号开头的文件，
+  所以下载到的 artifact 里是这个非隐藏文件名）
 - `raw/System.map`（如有）
 - `droidspaces-neo8-kernel-6.12-AK3.zip`：AnyKernel3 可刷包，
   只替换 boot 镜像里的内核，不带 dtb/dtbo，不动原厂 ramdisk
