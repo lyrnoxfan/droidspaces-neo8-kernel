@@ -1,0 +1,63 @@
+# droidspaces-neo8-kernel
+
+为真我 Neo 8（RMX8899）构建带 Droidspaces 支持的 GKI 内核。
+
+- 目标机型：Realme Neo 8，RMX8899，骁龙 8 Gen 5，aarch64
+- 原厂内核字符串：`6.12.69-android16-6-g242e1a07f878-ab15865446-4k`
+  （`android16-6` 说明它属于 GKI 分支 `common-android16-6.12`，虽然系统是
+  ColorOS 17 / Android 17；`-4k` 说明是 4K 页大小）
+- 构建目标：`//common:kernel_aarch64_dist` —— 这是 4K 页的 GKI 目标，
+  与原厂 `-4k` 对应；**不**用 `kernel_aarch64_16k_dist`
+- 构建方式：只用 GitHub Actions，不在本机编译
+
+## 构建流程（见 `.github/workflows/build.yml`）
+
+1. `repo init` AOSP 内核 manifest 分支 `common-android16-6.12` 并 sync
+2. 打 Droidspaces 的 6.12 kABI 补丁
+   `patches/001.GKI-6.12-or-above-fix_sysvipc_kabi.patch`
+   （来源：Droidspaces-OSS `Documentation/resources/kernel-patches/GKI/kernel-6.12/`，
+   6.12 以下的补丁在 `below-kernel-6.12/`，不要混用。
+   不打这个补丁就开 IPC 配置会 bootloop）
+3. 原地改 `common/arch/arm64/configs/gki_defconfig`
+   （按 Droidspaces 文档直接改文件，不用 fragment），见 `scripts/edit_gki_defconfig.py`
+4. Bazel 编译，产物上传为 Actions artifact
+
+## 开关清单
+
+必须开（缺一不可）：
+
+- `CONFIG_SYSVIPC=y`、`CONFIG_POSIX_MQUEUE=y`、`CONFIG_IPC_NS=y`
+- `CONFIG_PID_NS=y`、`CONFIG_DEVTMPFS=y`
+- `CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y`
+
+推荐开：`CONFIG_USER_NS`、`CONFIG_IP6_NF_NAT`、
+`CONFIG_IP6_NF_TARGET_MASQUERADE`、`CONFIG_MACVLAN`、
+`CONFIG_NETFILTER_XT_TARGET_REJECT`、`CONFIG_NETFILTER_XT_TARGET_LOG`、
+`CONFIG_NETFILTER_XT_MATCH_RECENT`、`CONFIG_IP_SET`、
+`CONFIG_IP_SET_HASH_IP`、`CONFIG_IP_SET_HASH_NET`、
+`CONFIG_NETFILTER_XT_SET`、`CONFIG_TMPFS_POSIX_ACL`、
+`CONFIG_TMPFS_XATTR`（均为 `=y`）
+
+绝对不要开（会改 GKI ABI、原厂 vendor 模块拒绝加载、bootloop）：
+
+- `CONFIG_CFS_BANDWIDTH`、`CONFIG_CGROUP_PIDS`
+- 也不用禁用 `CONFIG_MODVERSIONS` 或强制加载来绕过 ABI 检查
+
+构建后 workflow 会用 `scripts/verify_config.py` 对产物的 `.config`
+逐项核对上面三组开关，并核对内核版本 6.12、aarch64、非 16K 页。
+
+## 产物
+
+每个成功构建的 Actions artifact（`droidspaces-neo8-kernel-6.12-aarch64`）包含：
+
+- `raw/Image`：编译出的内核镜像
+- `raw/.config`：编译实际生效的配置（核对用）
+- `raw/System.map`（如有）
+- `droidspaces-neo8-kernel-6.12-AK3.zip`：AnyKernel3 可刷包，
+  只替换 boot 镜像里的内核，不带 dtb/dtbo，不动原厂 ramdisk
+
+## 重要：本仓库只负责构建，不负责刷机
+
+刷机步骤、风险和备份要求见 `FLASHING-NOTES-DRAFT.md`（草稿）。
+**在用户单独确认之前，不要刷机。** 刷错机型、刷错版本或 OTA
+覆盖都可能导致无法开机，务必先备份原厂 boot.img。
