@@ -41,6 +41,22 @@ FORBIDDEN = [
     "CONFIG_CGROUP_PIDS",
 ]
 
+# Run 10 lesson (2026-10-26): CONFIG_NETFILTER_XT_TARGET_REJECT, listed
+# as "UFW support" in the Droidspaces doc, is NOT a real Kconfig option in
+# the 6.12 tree: kleaf's savedefconfig silently drops it, the built
+# .config has no trace of it, and no Kconfig stanza or Makefile line for
+# it exists anywhere in mainline (the real REJECT targets are the
+# protocol-specific IP_NF_TARGET_REJECT (v4, needs IP_NF_FILTER) and
+# IP6_NF_TARGET_REJECT (v6, already =y in stock GKI)). The doc's line is
+# still set above for doc alignment (Kconfig ignores unknown lines), but
+# UFW's REJECT functionality is delivered by these two real options.
+# They are ordinary netfilter options: no scheduler/cgroup struct impact,
+# no kABI risk of the forbidden class.
+REJECT_EQUIVALENTS = [
+    "CONFIG_IP_NF_FILTER",
+    "CONFIG_IP_NF_TARGET_REJECT",
+]
+
 NOT_SET_RE = re.compile(r"^# (CONFIG_\w+) is not set\s*$")
 SET_RE = re.compile(r"^(CONFIG_\w+)=.*$")
 
@@ -71,6 +87,9 @@ def main() -> int:
         print(f"{name}: {set_option(name, name + '=y')} -> {name}=y")
     print("== recommended ==")
     for name in RECOMMENDED:
+        print(f"{name}: {set_option(name, name + '=y')} -> {name}=y")
+    print("== REJECT equivalents (XT_REJECT is not a real 6.12 option) ==")
+    for name in REJECT_EQUIVALENTS:
         print(f"{name}: {set_option(name, name + '=y')} -> {name}=y")
     print("== forbidden (must stay off) ==")
     for name in FORBIDDEN:

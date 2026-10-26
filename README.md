@@ -84,6 +84,16 @@ LTO 只是优化，不是 Droidspaces 需要的功能，改用 `--lto=none`
 `CONFIG_NETFILTER_XT_SET`、`CONFIG_TMPFS_POSIX_ACL`、
 `CONFIG_TMPFS_XATTR`（均为 `=y`）
 
+> 注意（第十轮实测）：文档里“UFW 支持”那项
+> `CONFIG_NETFILTER_XT_TARGET_REJECT` 在 6.12 里不是真实存在的
+> Kconfig 选项——构建会静默丢掉它，产物 `.config` 里永远不会有它。
+> 真正的 REJECT 目标是按协议分的：`CONFIG_IP_NF_TARGET_REJECT`
+>（v4，需先开 `CONFIG_IP_NF_FILTER`）和
+> `CONFIG_IP6_NF_TARGET_REJECT`（v6，原厂已开）。本构建开的是
+> 这两个真实选项，`verify_config.py` 也是按这两个验收；
+> 文档那行仍照写进 defconfig（Kconfig 会忽略未知行），
+> 但不作为验收项——否则任何真实 6.12 构建都永远过不了。
+
 绝对不要开（会改 GKI ABI、原厂 vendor 模块拒绝加载、bootloop）：
 
 - `CONFIG_CFS_BANDWIDTH`、`CONFIG_CGROUP_PIDS`

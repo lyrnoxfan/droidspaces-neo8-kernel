@@ -22,12 +22,21 @@ REQUIRED = [
     "CONFIG_NETFILTER_XT_MATCH_ADDRTYPE",
 ]
 
+# NOTE (run 10, 2026-10-26): CONFIG_NETFILTER_XT_TARGET_REJECT is
+# deliberately NOT in this list. It is not a real Kconfig option in the
+# 6.12 tree: the build silently drops it and no Kconfig stanza or Makefile
+# line for it exists in mainline. The doc's "UFW support" intent is the
+# REJECT target, which on 6.12 is the protocol-specific pair below (v6 is
+# already =y in stock GKI; v4 is enabled by the edit script together with
+# its IP_NF_FILTER prerequisite). Requiring the XT_ name would make the
+# check unpassable on any real 6.12 build.
 RECOMMENDED = [
     "CONFIG_USER_NS",
     "CONFIG_IP6_NF_NAT",
     "CONFIG_IP6_NF_TARGET_MASQUERADE",
     "CONFIG_MACVLAN",
-    "CONFIG_NETFILTER_XT_TARGET_REJECT",
+    "CONFIG_IP_NF_TARGET_REJECT",
+    "CONFIG_IP6_NF_TARGET_REJECT",
     "CONFIG_NETFILTER_XT_TARGET_LOG",
     "CONFIG_NETFILTER_XT_MATCH_RECENT",
     "CONFIG_IP_SET",
