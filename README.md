@@ -20,7 +20,12 @@
    不打这个补丁就开 IPC 配置会 bootloop）
 3. 原地改 `common/arch/arm64/configs/gki_defconfig`
    （按 Droidspaces 文档直接改文件，不用 fragment），见 `scripts/edit_gki_defconfig.py`
-4. Bazel 编译，产物上传为 Actions artifact
+4. 用 `make ARCH=arm64 olddefconfig && make ARCH=arm64 savedefconfig`
+   把改过的文件规范化回 kconfig 的标准形式，再 `distclean` 清理。
+   这一步必不可少：kleaf 要求 gki_defconfig 与 savedefconfig 的输出
+   逐字节一致，手工在文件末尾追加的选项会被重排、默认值选项会被
+   丢弃，否则构建在配置阶段就报 `savedefconfig does not match`。
+5. Bazel 编译，产物上传为 Actions artifact
 
 ## 开关清单
 
@@ -42,6 +47,16 @@
 
 - `CONFIG_CFS_BANDWIDTH`、`CONFIG_CGROUP_PIDS`
 - 也不用禁用 `CONFIG_MODVERSIONS` 或强制加载来绕过 ABI 检查
+
+> 注意（实测发现，刷机前必须再确认一次）：
+> AOSP `android16-6.12` 的原厂 `gki_defconfig` 里
+> `CONFIG_CFS_BANDWIDTH` 本来就是 `=y`，`CONFIG_CGROUP_PIDS` 本来就不存在。
+> 本构建按任务清单把 `CONFIG_CFS_BANDWIDTH` 关掉了，这本身也是
+> 一次相对原厂 ABI 的改动——和文档警告的“打开它会改 ABI”是同一个
+> 方向相反的风险：如果原厂 vendor 模块是按 `=y` 编译的，关掉它
+> 同样可能导致模块拒绝加载。保留原厂 `=y` 只需要改
+> `scripts/edit_gki_defconfig.py` 里 FORBIDDEN 一项并重新构建，
+> 刷机前由用户单独决定走哪一种，不要默认刷机。
 
 构建后 workflow 会用 `scripts/verify_config.py` 对产物的 `.config`
 逐项核对上面三组开关，并核对内核版本 6.12、aarch64、非 16K 页。
