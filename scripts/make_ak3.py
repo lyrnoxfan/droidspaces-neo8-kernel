@@ -14,14 +14,23 @@ import re
 import sys
 from pathlib import Path
 
+# Keys are the *exact* identifiers used in AnyKernel3's anykernel.sh.
+# The config entries inside properties() are lowercase dotted names
+# (kernel.string, do.*, device.name1 ...), but the boot shell variables
+# further down are UPPERCASE (BLOCK, IS_SLOT_DEVICE). Using lowercase
+# "block"/"is_slot_device" silently misses the real `BLOCK=` /
+# `IS_SLOT_DEVICE=` assignments, leaving the stock example values
+# (BLOCK=/dev/block/platform/omap/... and IS_SLOT_DEVICE=0), which do not
+# exist on RMX8899 and break flashing. ak3-core.sh honors the literal
+# values "auto" for both.
 SETS = {
     "kernel.string": "Droidspaces GKI 6.12 for Realme Neo 8 (RMX8899)",
     "do.devicecheck": "0",
     "do.modules": "0",
     "do.cleanup": "1",
     "do.cleanuponabort": "0",
-    "block": "auto",
-    "is_slot_device": "auto",
+    "BLOCK": "auto",
+    "IS_SLOT_DEVICE": "auto",
     "device.name1": "RMX8899",
 }
 
@@ -31,9 +40,14 @@ def main() -> int:
     script = ak3 / "anykernel.sh"
     text = script.read_text(encoding="utf-8", errors="replace")
     for key, value in SETS.items():
-        pattern = re.compile(rf"^(#?\s*){re.escape(key)}=.*$", re.M)
+        # Match only a real (uncommented) assignment to this identifier.
+        # No leading '#' in the pattern: the commented example blocks in
+        # stock anykernel.sh (#BLOCK=init_boot;, #IS_SLOT_DEVICE=1; ...)
+        # must stay untouched. Replace just the first occurrence so a
+        # stray duplicate cannot be rewritten.
+        pattern = re.compile(rf"^([ \t]*){re.escape(key)}=.*$", re.M)
         if pattern.search(text):
-            text = pattern.sub(f"{key}={value};", text)
+            text = pattern.sub(f"{key}={value};", text, count=1)
         else:
             print(f"NOTE: {key} line not found in anykernel.sh, not added")
     script.write_text(text, encoding="utf-8")
